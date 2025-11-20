@@ -1,0 +1,889 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ExamCalc - Marks & Grade Calculator</title>
+    <!-- Load Tailwind CSS for high responsiveness -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* Custom styles for a polished, dynamic, mobile-first look */
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800;900&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+            /* Adaptive background for high contrast on Android */
+            background-color: #eef3f7; 
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            padding: 1rem;
+        }
+        .card {
+            background-color: #ffffff;
+            border-radius: 1.5rem; 
+            /* Deeper, more dynamic shadow */
+            box-shadow: 0 15px 40px rgba(0, 0, 0, 0.15), 0 6px 15px rgba(0, 0, 0, 0.08); 
+            width: 100%;
+            max-width: 450px;
+            padding: 1.75rem; 
+            animation: fadeIn 0.5s ease-out;
+            margin-top: auto; 
+            margin-bottom: auto;
+        }
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(15px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        input[type="text"], input[type="number"] {
+            padding: 1rem;
+            border-radius: 0.75rem;
+            border: 2px solid #e5e7eb; /* Slightly thicker border */
+            width: 100%;
+            transition: border-color 0.2s, box-shadow 0.2s;
+            font-size: 1rem;
+        }
+        input[type="text"]:focus, input[type="number"]:focus {
+            border-color: #10b981; /* Dynamic focus color (Emerald) */
+            box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.4);
+            outline: none;
+        }
+        button {
+            transition: background-color 0.2s, transform 0.1s, box-shadow 0.2s;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -2px rgba(0, 0, 0, 0.06);
+            cursor: pointer;
+            font-weight: 700;
+        }
+        button:hover {
+             transform: translateY(-2px);
+        }
+        button:active {
+            transform: scale(0.98);
+            box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.1);
+        }
+        .primary-btn {
+            background-color: #10b981; /* Emerald Green */
+            color: white;
+            padding: 1rem 1.5rem;
+            border-radius: 0.75rem;
+            width: 100%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+        }
+        .secondary-btn {
+            background-color: #f3f4f6;
+            color: #4b5563;
+            padding: 0.75rem 1rem;
+            border-radius: 0.75rem;
+            font-weight: 600;
+            width: 100%;
+        }
+        /* Grade Colors - Enhanced for dynamic theme */
+        .grade-a1 { background-color: #047857; color: white; } /* Dark Emerald */
+        .grade-a2 { background-color: #059669; color: white; }
+        .grade-b1 { background-color: #f97316; color: white; } 
+        .grade-b2 { background-color: #fbbf24; color: black; } 
+        .grade-c1 { background-color: #facc15; color: black; } 
+        .grade-c2 { background-color: #f87171; color: white; } 
+        .grade-d1 { background-color: #ef4444; color: white; }
+        .grade-fail { background-color: #4b5563; color: white; }
+        
+        .nav-btn {
+            padding: 0.5rem;
+            border-radius: 0.5rem;
+            color: #4b5563;
+            transition: background-color 0.2s;
+        }
+        .nav-btn:hover {
+            background-color: #f3f4f6;
+        }
+        .nav-btn.active {
+            color: #10b981;
+            background-color: #e0ffe8;
+        }
+        .llm-loading {
+            animation: pulse 1.5s infinite;
+        }
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.5; }
+        }
+    </style>
+</head>
+<body>
+
+    <div id="app-container" class="card">
+        <!-- Content will be rendered here by JavaScript -->
+    </div>
+
+    <!-- Footer for developer credit -->
+    <footer class="absolute bottom-0 p-4 text-center w-full text-sm text-gray-500">
+        Developed by Developer Sahil
+    </footer>
+
+    <!-- JavaScript and Local Storage Implementation -->
+    <script type="module">
+        // --- Gemini API Configuration ---
+        const API_KEY = ""; // Placeholder for Canvas environment
+        const MODEL_NAME = 'gemini-2.5-flash-preview-09-2025';
+        const API_URL = `https://generativelanguage.googleapis.com/v1beta/models/${MODEL_NAME}:generateContent?key=${API_KEY}`;
+        
+        // --- Local Storage Configuration ---
+        const LS_KEY = 'examCalcAppData';
+
+        // --- Application State ---
+        let state = {
+            isReady: false,
+            teacherName: null,
+            subjects: [],
+            records: [], // Array to store past results/records
+            currentStep: 'welcome', // 'welcome', 'subjectSetup', 'studentName', 'marksEntry', 'results', 'records'
+            student: {
+                name: '',
+                marks: [],
+                subjectIndex: 0
+            },
+            result: null,
+            inputError: null,
+            showResetConfirmation: false,
+            commentLoading: false, // NEW: State for LLM loading indicator
+            reportComment: null // NEW: Stores the generated LLM comment
+        };
+
+        const appContainer = document.getElementById('app-container');
+
+        // --- Local Storage Functions ---
+
+        function saveAppDataToLS(data) {
+            localStorage.setItem(LS_KEY, JSON.stringify(data));
+        }
+
+        function loadAppDataFromLS() {
+            const storedData = localStorage.getItem(LS_KEY);
+            try {
+                const data = storedData ? JSON.parse(storedData) : { teacherName: null, subjects: [], records: [] };
+                // Ensure data structure integrity
+                data.subjects = data.subjects && Array.isArray(data.subjects) ? data.subjects : [];
+                data.records = data.records && Array.isArray(data.records) ? data.records : [];
+                return data;
+            } catch (e) {
+                console.error("Local Storage parsing error:", e);
+                return { teacherName: null, subjects: [], records: [] };
+            }
+        }
+
+        // --- Data Manipulation (State & Local Storage) ---
+        function saveAndUpdateState(updates) {
+            // Apply updates to the state
+            if (updates.teacherName !== undefined) state.teacherName = updates.teacherName;
+            if (updates.subjects !== undefined) state.subjects = updates.subjects;
+            if (updates.records !== undefined) state.records = updates.records; 
+
+            // Save the entire relevant state to Local Storage
+            saveAppDataToLS({
+                teacherName: state.teacherName,
+                subjects: state.subjects,
+                records: state.records
+            });
+
+            state.inputError = null;
+            state.showResetConfirmation = false; // Reset confirmation state
+            renderApp();
+        }
+        
+        // Function to save the calculated result as a new record
+        function saveRecord(result) {
+            const newRecord = {
+                id: Date.now(),
+                date: new Date().toLocaleDateString('en-US'),
+                time: new Date().toLocaleTimeString('en-US'),
+                ...result
+            };
+            const newRecords = [newRecord, ...state.records];
+            saveAndUpdateState({ records: newRecords });
+        }
+
+
+        // --- Initialization ---
+        function initialize() {
+            const loadedData = loadAppDataFromLS();
+            
+            // Update persistent data in state
+            const newTeacherName = loadedData.teacherName || null;
+            const newSubjects = loadedData.subjects; 
+            const newRecords = loadedData.records; 
+
+            // Check for state transitions based on persistent data
+            if (!newTeacherName) {
+                state.currentStep = 'welcome';
+            } else if (newTeacherName && newSubjects.length === 0) {
+                state.currentStep = 'subjectSetup';
+            } else if (newTeacherName && newSubjects.length > 0) {
+                state.currentStep = 'studentName';
+            }
+
+            state.teacherName = newTeacherName;
+            state.subjects = newSubjects;
+            state.records = newRecords; 
+            state.isReady = true; 
+            
+            renderApp();
+        }
+
+        // --- Calculation Logic ---
+        function getGrade(percentage) {
+            // Grade is calculated based on the overall percentage.
+            if (percentage >= 91) return { label: 'A1', class: 'grade-a1', desc: 'Outstanding' };
+            if (percentage >= 81) return { label: 'A2', class: 'grade-a2', desc: 'Excellent' };
+            if (percentage >= 71) return { label: 'B1', class: 'grade-b1', desc: 'Very Good' };
+            if (percentage >= 61) return { label: 'B2', class: 'grade-b2', desc: 'Good' };
+            if (percentage >= 51) return { label: 'C1', class: 'grade-c1', desc: 'Above Average' };
+            if (percentage >= 41) return { label: 'C2', class: 'grade-c2', desc: 'Average' };
+            if (percentage >= 35) return { label: 'D1', class: 'grade-d1', desc: 'Pass' };
+            return { label: 'Fail', class: 'grade-fail', desc: 'Needs Improvement' };
+        }
+
+        // --- Core Application Handlers ---
+
+        function handleTeacherNameSubmit(event) {
+            event.preventDefault();
+            const teacherName = document.getElementById('teacher-name-input').value.trim();
+            if (teacherName) {
+                if (state.subjects.length === 0) {
+                    state.currentStep = 'subjectSetup'; 
+                } else {
+                    state.currentStep = 'studentName'; 
+                }
+                saveAndUpdateState({ teacherName });
+            } else {
+                state.inputError = "Please enter your name.";
+                renderApp();
+            }
+        }
+
+        function handleSubjectCountSubmit(event) {
+            event.preventDefault();
+            const count = parseInt(document.getElementById('subject-count-input').value);
+            if (count > 0 && count <= 15) {
+                const newSubjects = Array(count).fill('');
+                state.subjects.forEach((name, index) => {
+                    if (index < count) newSubjects[index] = name;
+                });
+                state.subjects = newSubjects;
+                state.currentStep = 'editSubjects';
+                state.inputError = null;
+                renderApp();
+            } else {
+                state.inputError = "Please enter a valid number of subjects (1-15).";
+                renderApp();
+            }
+        }
+
+        function handleSubjectNamesSave(event) {
+            event.preventDefault();
+            const inputs = appContainer.querySelectorAll('.subject-name-input');
+            const newSubjects = Array.from(inputs).map(input => input.value.trim());
+
+            if (newSubjects.every(name => name.length > 0)) {
+                saveAndUpdateState({ subjects: newSubjects });
+                state.currentStep = 'studentName';
+                state.inputError = null;
+                renderApp();
+            } else {
+                state.inputError = "All subject names are required.";
+                renderApp();
+            }
+        }
+
+        function handleStudentNameSubmit(event) {
+            event.preventDefault();
+            const studentName = document.getElementById('student-name-input').value.trim();
+            if (studentName) {
+                state.student.name = studentName;
+                state.student.marks = [];
+                state.student.subjectIndex = 0;
+                state.currentStep = 'marksEntry';
+                state.reportComment = null; // Clear previous comment
+                state.inputError = null;
+                renderApp();
+            } else {
+                state.inputError = "Please enter the student's name.";
+                renderApp();
+            }
+        }
+
+        function handleMarkEntrySubmit(event) {
+            event.preventDefault();
+            const marksInput = document.getElementById('marks-input');
+            const mark = parseFloat(marksInput.value);
+            const maxMark = 100;
+
+            if (isNaN(mark) || mark < 0 || mark > maxMark) {
+                state.inputError = `Please enter a valid mark between 0 and ${maxMark}.`;
+                renderApp();
+                return;
+            }
+
+            state.student.marks.push(mark);
+            state.student.subjectIndex++;
+            state.inputError = null;
+
+            if (state.student.subjectIndex >= state.subjects.length) {
+                // Calculation: Total marks and Overall Percentage
+                const totalMarks = state.student.marks.reduce((sum, m) => sum + m, 0);
+                const percentage = (totalMarks / (state.subjects.length * maxMark)) * 100;
+                const grade = getGrade(percentage); // Overall grade based on overall percentage
+
+                const result = {
+                    studentName: state.student.name,
+                    total: totalMarks.toFixed(2),
+                    percentage: percentage.toFixed(2),
+                    grade: grade,
+                    subjects: state.subjects,
+                    marks: state.student.marks,
+                    maxMark: maxMark
+                };
+                state.result = result;
+                
+                // Save the result as a record
+                saveRecord(result);
+
+                state.currentStep = 'results';
+            }
+            renderApp();
+        }
+
+        function startNewAssessment() {
+            state.currentStep = 'studentName';
+            state.student = { name: '', marks: [], subjectIndex: 0 };
+            state.result = null;
+            state.inputError = null;
+            state.reportComment = null; // Clear comment on new assessment
+            renderApp();
+        }
+
+        // Handler to show confirmation prompt
+        function confirmResetData() {
+            state.showResetConfirmation = true;
+            renderApp();
+        }
+
+        // Handler to execute reset
+        function executeReset() {
+            // Clears teacher name and subjects from Local Storage
+            saveAndUpdateState({ teacherName: null, subjects: [], records: [] }); // Clear records too
+            state.currentStep = 'welcome';
+            state.inputError = null;
+            state.showResetConfirmation = false;
+            renderApp();
+        }
+
+        // Handler to cancel reset
+        function cancelReset() {
+            state.showResetConfirmation = false;
+            renderApp();
+        }
+
+        function startSubjectEdit() {
+            state.currentStep = 'editSubjects';
+            state.inputError = null;
+            renderApp();
+        }
+
+        function startSubjectCountEntry() {
+            state.currentStep = 'subjectSetup';
+            state.inputError = null;
+            renderApp();
+        }
+        
+        // Function to switch to records view
+        function viewRecords() {
+            state.currentStep = 'records';
+            state.inputError = null;
+            renderApp();
+        }
+
+        // Function to navigate home (start new assessment or setup)
+        function navigateHome() {
+            if (!state.teacherName) {
+                state.currentStep = 'welcome';
+            } else if (state.subjects.length === 0) {
+                state.currentStep = 'subjectSetup';
+            } else {
+                state.currentStep = 'studentName';
+            }
+            state.inputError = null;
+            renderApp();
+        }
+        
+        // Function to delete a single record
+        function deleteRecord(idToDelete) {
+            const newRecords = state.records.filter(record => record.id !== idToDelete);
+            saveAndUpdateState({ records: newRecords });
+        }
+        
+        // --- LLM Integration: Comment Generation ---
+        async function generateComment() {
+            if (!state.result || state.commentLoading) return;
+
+            state.commentLoading = true;
+            state.reportComment = null;
+            renderApp(); 
+
+            const { studentName, percentage, grade, subjects, marks, maxMark } = state.result;
+
+            const subjectPerformance = subjects.map((sub, i) => `${sub}: ${marks[i]}/${maxMark}`).join('; ');
+
+            const systemPrompt = `You are a professional, encouraging, and succinct school teacher generating a report card comment. 
+                                  The comment must be one paragraph long and should follow a standard, positive, formal tone. 
+                                  Focus on the student's overall performance (percentage/grade) and briefly mention their effort or potential for improvement.`;
+
+            const userQuery = `Generate a single, one-paragraph report card comment for a student based on the following data:
+                                - Student Name: ${studentName}
+                                - Overall Percentage: ${percentage}%
+                                - Overall Grade: ${grade.label} (${grade.desc})
+                                - Subject Scores: ${subjectPerformance}
+                                The comment must be professional and concise.`;
+
+            const payload = {
+                contents: [{ parts: [{ text: userQuery }] }],
+                systemInstruction: { parts: [{ text: systemPrompt }] },
+            };
+
+            const maxRetries = 3;
+            let lastError = null;
+
+            for (let attempt = 0; attempt < maxRetries; attempt++) {
+                try {
+                    const response = await fetch(API_URL, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(payload)
+                    });
+
+                    const result = await response.json();
+                    const text = result.candidates?.[0]?.content?.parts?.[0]?.text;
+
+                    if (text) {
+                        state.reportComment = text.trim();
+                        state.commentLoading = false;
+                        renderApp();
+                        return;
+                    } else {
+                        throw new Error("API response structure unexpected or empty text.");
+                    }
+                } catch (error) {
+                    lastError = error;
+                    // Exponential backoff
+                    const delay = Math.pow(2, attempt) * 1000;
+                    if (attempt < maxRetries - 1) {
+                        await new Promise(resolve => setTimeout(resolve, delay));
+                    }
+                }
+            }
+
+            // Handle final failure
+            state.reportComment = `Could not generate comment due to an API error: ${lastError.message}`;
+            state.commentLoading = false;
+            renderApp();
+        }
+
+
+        // --- UI Rendering Functions ---
+
+        // Header component for navigation
+        function renderHeader(currentStep) {
+            const isHome = currentStep === 'studentName' || currentStep === 'subjectSetup' || currentStep === 'welcome' || currentStep === 'editSubjects' || currentStep === 'marksEntry';
+            const isRecords = currentStep === 'records';
+            
+            // Only show navigation if we are past the welcome screen
+            if (currentStep === 'welcome') return '';
+
+            return `
+                <header class="flex justify-between items-center mb-6 border-b pb-4 border-gray-100">
+                    <button onclick="navigateHome()" class="nav-btn ${isHome ? 'active' : ''}">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" />
+                        </svg>
+                    </button>
+                    <span class="text-lg font-bold text-gray-800 truncate max-w-[50%]">${state.teacherName}'s ExamCalc</span>
+                    <button onclick="viewRecords()" class="nav-btn ${isRecords ? 'active' : ''} flex items-center gap-1">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 13h6m-3-3v6m5 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                        </svg>
+                        <span class="text-xs font-semibold">(${state.records.length})</span>
+                    </button>
+                </header>
+            `;
+        }
+
+        function renderWelcome() {
+            return `
+                ${renderHeader('welcome')}
+                <h1 class="text-3xl font-extrabold text-gray-900 mb-6 text-center">👋 ExamCalc Setup</h1>
+                <p class="text-gray-600 mb-8 text-center">Please enter your name to begin.</p>
+                <form id="teacher-name-form" onsubmit="handleTeacherNameSubmit(event)">
+                    <div class="mb-4">
+                        <label for="teacher-name-input" class="block text-sm font-medium text-gray-700 mb-2">Your Name (Teacher Name)</label>
+                        <input type="text" id="teacher-name-input" required class="focus:ring-emerald-500 focus:border-emerald-500" placeholder="e.g., Ms. Jane" autofocus>
+                    </div>
+                    <button type="submit" class="primary-btn bg-indigo-600 hover:bg-indigo-700">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 7l5 5m0 0l-5 5m5-5H6" />
+                        </svg>
+                        Proceed
+                    </button>
+                </form>
+            `;
+        }
+
+        function renderSubjectSetup() {
+            if (state.currentStep === 'subjectSetup') {
+                // Initial prompt for subject count
+                return `
+                    ${renderHeader('subjectSetup')}
+                    <h1 class="text-3xl font-extrabold text-gray-900 mb-6 text-center">Welcome, ${state.teacherName}!</h1>
+                    <p class="text-gray-600 mb-8 text-center">How many subjects do you need to calculate marks for?</p>
+                    <form id="subject-count-form" onsubmit="handleSubjectCountSubmit(event)">
+                        <div class="mb-4">
+                            <label for="subject-count-input" class="block text-sm font-medium text-gray-700 mb-2">Number of Subjects (1-15)</label>
+                            <input type="number" id="subject-count-input" required min="1" max="15" class="focus:ring-emerald-500 focus:border-emerald-500" placeholder="e.g., 5" autofocus>
+                        </div>
+                        <button type="submit" class="primary-btn">
+                             <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6.75a.75.75 0 110-1.5.75.75 0 010 1.5zM12 12a.75.75 0 110-1.5.75.75 0 010 1.5zM12 17.25a.75.75 0 110-1.5.75.75 0 010 1.5z" />
+                             </svg>
+                             Enter Subject Names
+                        </button>
+                    </form>
+                    <button onclick="confirmResetData()" class="secondary-btn mt-4 hover:bg-red-100 text-red-600">Reset Teacher/App Data</button>
+                `;
+            } else {
+                // Render subject name entry/edit form (editSubjects)
+                return `
+                    ${renderHeader('editSubjects')}
+                    <h1 class="text-3xl font-extrabold text-gray-900 mb-6 text-center">${state.teacherName}, Edit Subjects</h1>
+                    <p class="text-gray-600 mb-8 text-center">Create the list of subjects below.</p>
+                    <form id="subject-names-form" onsubmit="handleSubjectNamesSave(event)">
+                        ${state.subjects.map((name, index) => `
+                            <div class="mb-4">
+                                <label for="subject-${index}" class="block text-sm font-medium text-gray-700 mb-2">Subject ${index + 1} Name</label>
+                                <input type="text" id="subject-${index}" class="subject-name-input focus:ring-emerald-500 focus:border-emerald-500" value="${name}" placeholder="e.g., Mathematics" required>
+                            </div>
+                        `).join('')}
+                        <button type="submit" class="primary-btn mt-4">
+                            <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" />
+                            </svg>
+                            Save Subjects
+                        </button>
+                    </form>
+                    <button onclick="startSubjectCountEntry()" class="secondary-btn mt-4 hover:bg-gray-200 text-gray-600">Change Subject Count</button>
+                    <button onclick="confirmResetData()" class="secondary-btn mt-2 hover:bg-red-100 text-red-600">Reset Teacher/App Data</button>
+                `;
+            }
+        }
+        
+        function renderStudentNameEntry() {
+            return `
+                ${renderHeader('studentName')}
+                <h1 class="text-3xl font-extrabold text-gray-900 mb-2 text-center">Hello ${state.teacherName}, Welcome to ExamCalc!</h1>
+                <p class="text-sm text-gray-500 mb-6 text-center">(${state.subjects.length} Subjects: ${state.subjects.join(', ')})</p>
+                
+                <p class="text-gray-600 mb-8 text-center">Enter the new student's name.</p>
+                <form id="student-name-form" onsubmit="handleStudentNameSubmit(event)">
+                    <div class="mb-6">
+                        <label for="student-name-input" class="block text-lg font-medium text-emerald-700 mb-2">Student Name</label>
+                        <input type="text" id="student-name-input" required class="focus:ring-emerald-500 focus:border-emerald-500" placeholder="e.g., Alex Johnson" autofocus>
+                    </div>
+                    <button type="submit" class="primary-btn bg-indigo-600 hover:bg-indigo-700">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
+                        </svg>
+                        Start Marks Entry
+                    </button>
+                </form>
+                <div class="mt-6">
+                    <button onclick="startSubjectEdit()" class="secondary-btn bg-gray-100 hover:bg-gray-200 flex items-center justify-center">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 mr-2" viewBox="0 0 20 20" fill="currentColor">
+                            <path d="M17.414 2.586a2 2 0 00-2.828 0L7 10.172V13h2.828l7.586-7.586a2 2 0 000-2.828z" />
+                            <path fill-rule="evenodd" d="M2 6a2 2 0 012-2h4a1 1 0 010 2H4v10h10v-4a1 1 0 112 0v4a2 2 0 01-2 2H4a2 2 0 01-2-2V6z" clip-rule="evenodd" />
+                        </svg>
+                        + Edit / Change Subjects
+                    </button>
+                </div>
+            `;
+        }
+
+        function renderMarksEntry() {
+            const currentSubject = state.subjects[state.student.subjectIndex];
+            const maxMark = 100;
+
+            return `
+                ${renderHeader('marksEntry')}
+                <h1 class="text-2xl font-bold text-gray-900 mb-1 text-center">${state.student.name}'s Marks Entry</h1>
+                <p class="text-sm text-gray-500 mb-8 text-center">Subject ${state.student.subjectIndex + 1} of ${state.subjects.length}</p>
+
+                <form id="marks-entry-form" onsubmit="handleMarkEntrySubmit(event)">
+                    <div class="mb-6">
+                        <label for="marks-input" class="block text-lg font-medium text-emerald-700 mb-2">Enter ${currentSubject} Marks (Max ${maxMark})</label>
+                        <input type="number" id="marks-input" required min="0" max="${maxMark}" step="1" class="focus:ring-emerald-500 focus:border-emerald-500" placeholder="Mark out of ${maxMark}" autofocus>
+                    </div>
+                    <button type="submit" class="primary-btn">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
+                        </svg>
+                        ${state.student.subjectIndex < state.subjects.length - 1 ? 'Next Subject' : 'Calculate Results'}
+                    </button>
+                </form>
+                
+                ${state.student.marks.length > 0 ? `
+                <div class="mt-8">
+                    <h3 class="text-md font-semibold text-gray-700 mb-2">Entered Marks:</h3>
+                    <ul class="space-y-1 text-sm text-gray-600 border p-3 rounded-xl bg-gray-50">
+                        ${state.student.marks.map((mark, index) => `
+                            <li class="flex justify-between items-center py-1 border-b border-gray-200 last:border-b-0">
+                                <span class="font-medium text-gray-800">${state.subjects[index]}:</span>
+                                <span class="text-emerald-600 font-bold">${mark} / ${maxMark}</span>
+                            </li>
+                        `).join('')}
+                    </ul>
+                </div>` : ''}
+            `;
+        }
+
+        function renderResults() {
+            if (!state.result) return renderApp(); 
+            const { studentName, total, percentage, grade, subjects, marks, maxMark } = state.result;
+
+            return `
+                ${renderHeader('results')}
+                <div class="text-center">
+                    <h1 class="text-3xl font-extrabold text-gray-900 mb-2">🎉 Results for ${studentName}</h1>
+                    <p class="text-sm text-gray-500 mb-8">Calculated by ${state.teacherName}</p>
+                </div>
+
+                <!-- Summary Cards (Highly visible on mobile) -->
+                <div class="grid grid-cols-3 gap-3 mb-8">
+                    <div class="p-4 bg-indigo-50 rounded-xl text-center shadow-md border-b-4 border-indigo-500 transform hover:scale-[1.02] transition duration-200">
+                        <p class="text-xs text-indigo-600 font-medium uppercase">Total</p>
+                        <p class="text-2xl font-bold text-indigo-800">${total}</p>
+                    </div>
+                    <div class="p-4 bg-purple-50 rounded-xl text-center shadow-md border-b-4 border-purple-500 transform hover:scale-[1.02] transition duration-200">
+                        <p class="text-xs text-purple-600 font-medium uppercase">Percentage</p>
+                        <p class="text-2xl font-bold text-purple-800">${percentage}%</p>
+                    </div>
+                    <div class="p-4 ${grade.class} rounded-xl text-center shadow-md border-b-4 ${grade.label === 'Fail' ? 'border-red-700' : 'border-white/50'} transform hover:scale-[1.02] transition duration-200">
+                        <p class="text-xs text-white font-medium opacity-80 uppercase">Grade</p>
+                        <p class="text-2xl font-bold text-white">${grade.label}</p>
+                    </div>
+                </div>
+
+                <!-- LLM Report Comment Section -->
+                <div class="mb-8 p-4 border border-gray-200 rounded-xl bg-yellow-50 shadow-inner">
+                    <h3 class="text-lg font-bold text-gray-800 mb-3 flex items-center gap-2">
+                        Report Card Comment 💬
+                    </h3>
+                    
+                    ${state.reportComment ? 
+                        `<p class="text-sm text-gray-700 whitespace-pre-wrap">${state.reportComment}</p>` :
+                    state.commentLoading ? 
+                        `<div class="flex items-center justify-center py-4 llm-loading text-emerald-600">
+                            <svg class="animate-spin h-5 w-5 mr-3" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
+                            <span class="font-medium">Generating comment...</span>
+                        </div>` :
+                        `<button onclick="generateComment()" class="primary-btn bg-pink-600 hover:bg-pink-700 w-full">
+                            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
+                                <path fill-rule="evenodd" d="M18 13V5a2 2 0 00-2-2H4a2 2 0 00-2 2v8a2 2 0 002 2h3l3 3 3-3h3a2 2 0 002-2zM8.5 7a1.5 1.5 0 100 3 1.5 1.5 0 000-3zM15 8.5a1.5 1.5 0 11-3 0 1.5 1.5 0 013 0z" clip-rule="evenodd" />
+                            </svg>
+                            ✨ Generate Report Comment
+                        </button>`
+                    }
+                </div>
+
+                <!-- Detailed Marks Table (Scrollable on small screens) -->
+                <div class="mb-8">
+                    <h3 class="text-lg font-bold text-gray-800 mb-3">Subject Breakdown</h3>
+                    <div class="overflow-x-auto border border-gray-200 rounded-lg">
+                        <table class="min-w-full divide-y divide-gray-200">
+                            <thead class="bg-gray-100">
+                                <tr>
+                                    <th class="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">Subject</th>
+                                    <th class="px-4 py-3 text-right text-xs font-semibold text-gray-600 uppercase tracking-wider">Marks</th>
+                                </tr>
+                            </thead>
+                            <tbody class="bg-white divide-y divide-gray-200">
+                                ${subjects.map((subject, index) => `
+                                    <tr>
+                                        <td class="px-4 py-3 whitespace-nowrap text-sm font-medium text-gray-900">${subject}</td>
+                                        <td class="px-4 py-3 whitespace-nowrap text-sm text-right text-gray-600 font-bold">${marks[index]} / ${maxMark}</td>
+                                    </tr>
+                                `).join('')}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- Actions -->
+                <button onclick="startNewAssessment()" class="primary-btn bg-indigo-600 hover:bg-indigo-700">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
+                    </svg>
+                    Start New Assessment (+ Plus Option)
+                </button>
+                <button onclick="viewRecords()" class="secondary-btn mt-3 bg-gray-100 hover:bg-gray-200">View Saved Records</button>
+            `;
+        }
+        
+        // Function to render the records list
+        function renderRecords() {
+            const records = state.records;
+
+            return `
+                ${renderHeader('records')}
+                <h1 class="text-3xl font-extrabold text-gray-900 mb-6 text-center">📊 Saved Records</h1>
+
+                ${records.length === 0 ? `
+                    <div class="text-center p-10 bg-gray-50 rounded-xl border border-dashed border-gray-300">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-10 w-10 text-gray-400 mx-auto mb-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 13h6m-3-3v6m5 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                        </svg>
+                        <p class="text-gray-600 font-medium">No assessment records found yet.</p>
+                        <p class="text-sm text-gray-500 mt-1">Start a new assessment to save the first result.</p>
+                    </div>
+                ` : `
+                    <div class="space-y-4 max-h-96 overflow-y-auto pr-2">
+                        ${records.map(record => `
+                            <div class="bg-white p-4 rounded-xl shadow-md border-l-4 ${record.grade.label === 'Fail' ? 'border-red-500' : 'border-emerald-500'}">
+                                <div class="flex justify-between items-center mb-2">
+                                    <h3 class="text-xl font-bold text-gray-900 truncate">${record.studentName}</h3>
+                                    <span class="px-3 py-1 text-sm font-semibold rounded-full ${record.grade.class}">${record.grade.label}</span>
+                                </div>
+                                <div class="flex justify-between items-center text-sm text-gray-500 border-t pt-2 mt-2">
+                                    <p>Total: <span class="font-semibold text-gray-700">${record.total} / ${record.subjects.length * record.maxMark}</span></p>
+                                    <p>Date: <span class="font-semibold text-gray-700">${record.date}</span></p>
+                                    <button onclick="deleteRecord(${record.id})" class="text-red-500 hover:text-red-700 transition" aria-label="Delete Record">
+                                        <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                                        </svg>
+                                    </button>
+                                </div>
+                            </div>
+                        `).join('')}
+                    </div>
+                `}
+                <button onclick="startNewAssessment()" class="primary-btn mt-6 bg-indigo-600 hover:bg-indigo-700">
+                    Start New Assessment
+                </button>
+            `;
+        }
+
+        function renderLoading() {
+            return `
+                <div class="flex flex-col items-center justify-center p-12">
+                    <svg class="animate-spin h-8 w-8 text-emerald-600" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                        <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                    </svg>
+                    <p class="mt-4 text-lg font-medium text-gray-700">ExamCalc is loading...</p>
+                </div>
+            `;
+        }
+
+        function renderConfirmationModal() {
+            return `
+                <div class="fixed inset-0 bg-gray-600 bg-opacity-75 flex items-center justify-center z-50 p-4">
+                    <div class="bg-white p-6 rounded-xl shadow-2xl w-full max-w-sm text-center transform scale-100 transition duration-300">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-10 w-10 text-red-500 mx-auto mb-4" viewBox="0 0 20 20" fill="currentColor">
+                          <path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7 4a1 1 0 11-2 0 1 1 0 012 0zm-1-9a1 1 0 00-1 1v4a1 1 0 102 0V6a1 1 0 00-1-1z" clip-rule="evenodd" />
+                        </svg>
+                        <h3 class="text-lg font-bold text-gray-900 mb-2">Confirm Reset</h3>
+                        <p class="text-sm text-gray-600 mb-6">Are you sure you want to reset all Teacher and Subject data? This action cannot be undone.</p>
+                        <div class="flex space-x-3">
+                            <button onclick="cancelReset()" class="secondary-btn bg-gray-200 text-gray-800 hover:bg-gray-300">Cancel</button>
+                            <button onclick="executeReset()" class="primary-btn bg-red-600 hover:bg-red-700">Reset Data</button>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        // --- Main Render Function ---
+        function renderApp() {
+            if (!state.isReady) {
+                appContainer.innerHTML = renderLoading();
+                return;
+            }
+
+            let content = '';
+
+            switch (state.currentStep) {
+                case 'welcome':
+                    content = renderWelcome();
+                    break;
+                case 'subjectSetup':
+                case 'editSubjects':
+                    content = renderSubjectSetup();
+                    break;
+                case 'studentName':
+                    content = renderStudentNameEntry();
+                    break;
+                case 'marksEntry':
+                    content = renderMarksEntry();
+                    break;
+                case 'results':
+                    content = renderResults();
+                    break;
+                case 'records': // NEW: Records view
+                    content = renderRecords();
+                    break;
+                default:
+                    content = renderLoading();
+            }
+
+            // Inject content
+            appContainer.innerHTML = content;
+
+            // Display Error Message if any
+            if (state.inputError) {
+                const errorDiv = document.createElement('div');
+                errorDiv.className = 'mt-4 p-3 bg-red-100 border-l-4 border-red-500 text-red-700 rounded-lg text-sm font-medium shadow-sm';
+                errorDiv.textContent = 'ERROR: ' + state.inputError;
+                appContainer.appendChild(errorDiv);
+            }
+
+            // Display Confirmation Modal if requested (outside the main card content)
+            if (state.showResetConfirmation) {
+                 appContainer.insertAdjacentHTML('afterend', renderConfirmationModal());
+            }
+        }
+
+        // Expose handlers to the global scope for inline HTML event listeners
+        window.handleTeacherNameSubmit = handleTeacherNameSubmit;
+        window.handleSubjectCountSubmit = handleSubjectCountSubmit;
+        window.handleSubjectNamesSave = handleSubjectNamesSave;
+        window.handleStudentNameSubmit = handleStudentNameSubmit;
+        window.handleMarkEntrySubmit = handleMarkEntrySubmit;
+        window.startNewAssessment = startNewAssessment;
+        window.confirmResetData = confirmResetData;
+        window.executeReset = executeReset;
+        window.cancelReset = cancelReset;
+        window.startSubjectEdit = startSubjectEdit;
+        window.startSubjectCountEntry = startSubjectCountEntry; 
+        window.viewRecords = viewRecords; 
+        window.navigateHome = navigateHome; 
+        window.deleteRecord = deleteRecord;
+        window.generateComment = generateComment; // Exported LLM function
+
+
+        // Start the application after DOM loads
+        document.addEventListener('DOMContentLoaded', initialize);
+        // Fallback for immediate execution
+        initialize();
+
+    </script>
+</body>
+</html>
